@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GharCharge — P2P EV Charging</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+
+  <header class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-emerald-400">⚡ GharCharge</h1>
+      <p class="text-xs text-slate-400">Peer-to-Peer Home & Highway EV Charging Network</p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="text-sm text-slate-400 mr-1">Sort:</span>
+      <button onclick="loadStations('nearest')" id="btn-nearest" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-500 text-slate-950">Nearest</button>
+      <button onclick="loadStations('cheapest')" id="btn-cheapest" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700">Cheapest</button>
+      <button onclick="loadStations('fastest')" id="btn-fastest" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700">Fastest (3-Phase)</button>
+      <div class="h-5 w-px bg-slate-700 mx-1"></div>
+      <button onclick="openHostModal()" class="px-3 py-1.5 rounded-lg text-sm font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400">+ Become a Host</button>
+      <button onclick="openBookingsModal()" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-slate-800 border border-slate-700 hover:bg-slate-700">My Bookings</button>
+    </div>
+  </header>
+
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-3">
+    <section class="lg:col-span-1 border-r border-slate-800 p-4 overflow-y-auto max-h-[calc(100vh-80px)]">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Nearby Home Chargers</h2>
+        <span id="station-count" class="text-xs bg-slate-800 px-2 py-1 rounded text-emerald-400">Loading...</span>
+      </div>
+      <div id="station-list" class="space-y-3"></div>
+    </section>
+
+    <section class="lg:col-span-2 relative min-h-[500px]">
+      <div id="map" class="w-full h-full min-h-[calc(100vh-80px)]"></div>
+    </section>
+  </main>
+
+  <!-- Book Slot Modal -->
+  <div id="booking-modal" class="hidden fixed inset-0 bg-black/70 z-[1000] flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
+      <div class="flex justify-between items-start">
+        <div>
+          <h3 id="modal-station-title" class="text-lg font-bold text-emerald-400">Book Charger</h3>
+          <p id="modal-station-meta" class="text-xs text-slate-400"></p>
+        </div>
+        <button onclick="closeModal('booking-modal')" class="text-slate-400 hover:text-white text-xl">&times;</button>
+      </div>
+
+      <form id="booking-form" class="space-y-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Driver Name</label>
+          <input id="driver-name" type="text" required placeholder="e.g., Dhananjay" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Vehicle Type</label>
+            <select id="vehicle-type" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm">
+              <option value="2W">2-Wheeler</option>
+              <option value="3W">3-Wheeler</option>
+              <option value="4W" selected>4-Wheeler (Car)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Energy Needed (kWh)</label>
+            <input id="kwh-needed" type="number" min="1" max="100" step="0.5" value="15" oninput="updateBillPreview()" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+          </div>
+        </div>
+
+        <label id="rest-area-wrapper" class="flex items-center gap-2 text-sm text-slate-300 pt-1">
+          <input id="include-rest" type="checkbox" onchange="updateBillPreview()" class="rounded accent-emerald-500" />
+          <span id="rest-area-label">Include Rest Stop / Accommodation</span>
+        </label>
+
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm space-y-1">
+          <div class="flex justify-between text-slate-400"><span>Est. Charging Time:</span><span id="preview-time" class="text-slate-200">--</span></div>
+          <div class="flex justify-between text-slate-400"><span>Charging Cost:</span><span id="preview-charge" class="text-slate-200">--</span></div>
+          <div class="flex justify-between text-slate-400"><span>Rest Stop Fee:</span><span id="preview-stay" class="text-slate-200">--</span></div>
+          <div class="flex justify-between font-bold text-emerald-400 border-t border-slate-800 pt-1 mt-1"><span>Total Bill:</span><span id="preview-total">--</span></div>
+        </div>
+
+        <button type="submit" class="w-full py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold hover:bg-emerald-400 transition">Confirm Booking</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Become a Host Modal -->
+  <div id="host-modal" class="hidden fixed inset-0 bg-black/70 z-[1000] flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
+      <div class="flex justify-between items-center">
+        <h3 class="text-lg font-bold text-amber-400">Register Your Home Charger</h3>
+        <button onclick="closeModal('host-modal')" class="text-slate-400 hover:text-white text-xl">&times;</button>
+      </div>
+
+      <form id="host-form" class="space-y-3">
+        <input id="host-title" type="text" required placeholder="Station Name (e.g., Kiran Home EV Point)" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+        <input id="host-name" type="text" required placeholder="Your Name" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+        <input id="host-address" type="text" required placeholder="Address / Highway Landmark" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+        <div class="grid grid-cols-2 gap-3">
+          <input id="host-lat" type="number" step="any" required value="12.8150" placeholder="Latitude" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+          <input id="host-lon" type="number" step="any" required value="77.7250" placeholder="Longitude" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <select id="host-phase" class="px-2 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs">
+            <option value="single_phase">1-Phase (230V)</option>
+            <option value="three_phase">3-Phase (415V)</option>
+          </select>
+          <input id="host-kw" type="number" step="0.1" required value="7.4" placeholder="Max kW" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+          <input id="host-price" type="number" step="0.5" required value="11" placeholder="₹/kWh" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+        </div>
+        <div class="flex items-center justify-between gap-3">
+          <label class="flex items-center gap-2 text-sm text-slate-300">
+            <input id="host-rest" type="checkbox" class="accent-amber-500" /> Rest Area Available
+          </label>
+          <input id="host-stay-fee" type="number" value="60" placeholder="Stay ₹/hr" class="w-28 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sm" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-lg bg-amber-500 text-slate-950 font-bold hover:bg-amber-400 transition">Publish Charger Live</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- My Bookings Modal -->
+  <div id="bookings-modal" class="hidden fixed inset-0 bg-black/70 z-[1000] flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[80vh] flex flex-col">
+      <div class="flex justify-between items-center">
+        <h3 class="text-lg font-bold text-emerald-400">Confirmed Bookings</h3>
+        <button onclick="closeModal('bookings-modal')" class="text-slate-400 hover:text-white text-xl">&times;</button>
+      </div>
+      <div id="bookings-list" class="space-y-2 overflow-y-auto text-sm"></div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "";
+    const userLat = 12.8000;
+    const userLon = 77.7100;
+    let currentSort = "nearest";
+    let selectedStation = null;
+
+    const map = L.map("map").setView([userLat, userLon], 12);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "Tiles &copy; Esri"
+    }).addTo(map);
+
+    L.circleMarker([userLat, userLon], {
+      radius: 8,
+      color: "#38bdf8",
+      fillColor: "#38bdf8",
+      fillOpacity: 0.9
+    }).addTo(map).bindPopup("<b>Your EV Location</b>");
+
+    let markerLayer = L.layerGroup().addTo(map);
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add("hidden");
+    }
+
+    function openHostModal() {
+      document.getElementById("host-modal").classList.remove("hidden");
+    }
+
+    function openBookingModal(station) {
+      selectedStation = station;
+      document.getElementById("modal-station-title").textContent = station.title;
+      document.getElementById("modal-station-meta").textContent = `${station.max_kw} kW • ₹${station.price_per_kwh}/kWh • ${station.distance_km} km away`;
+
+      const restWrapper = document.getElementById("rest-area-wrapper");
+      const restCheck = document.getElementById("include-rest");
+      restCheck.checked = false;
+
+      if (station.has_rest_area) {
+        restWrapper.classList.remove("hidden");
+        document.getElementById("rest-area-label").textContent = `Include Rest Stop (+₹${station.stay_fee_per_hr}/hr)`;
+      } else {
+        restWrapper.classList.add("hidden");
+      }
+
+      updateBillPreview();
+      document.getElementById("booking-modal").classList.remove("hidden");
+    }
+
+    function updateBillPreview() {
+      if (!selectedStation) return;
+      const kwh = parseFloat(document.getElementById("kwh-needed").value) || 0;
+      const includeRest = document.getElementById("include-rest").checked;
+      const hours = kwh / selectedStation.max_kw;
+      const chargeCost = kwh * selectedStation.price_per_kwh;
+      const stayCost = (includeRest && selectedStation.has_rest_area) ? hours * selectedStation.stay_fee_per_hr : 0;
+      const total = chargeCost + stayCost;
+
+      document.getElementById("preview-time").textContent = `${hours.toFixed(2)} hrs`;
+      document.getElementById("preview-charge").textContent = `₹${chargeCost.toFixed(2)}`;
+      document.getElementById("preview-stay").textContent = `₹${stayCost.toFixed(2)}`;
+      document.getElementById("preview-total").textContent = `₹${total.toFixed(2)}`;
+    }
+
+    document.getElementById("booking-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        station_id: selectedStation.id,
+        driver_name: document.getElementById("driver-name").value,
+        vehicle_type: document.getElementById("vehicle-type").value,
+        kwh_needed: parseFloat(document.getElementById("kwh-needed").value),
+        include_rest_area: document.getElementById("include-rest").checked
+      };
+
+      const res = await fetch(`${API_BASE}/bookings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      closeModal("booking-modal");
+      alert(`Booking Confirmed! Total: ₹${data.booking.total_cost} (${data.booking.estimated_hours} hrs)`);
+    });
+
+    document.getElementById("host-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        title: document.getElementById("host-title").value,
+        host_name: document.getElementById("host-name").value,
+        address: document.getElementById("host-address").value,
+        latitude: parseFloat(document.getElementById("host-lat").value),
+        longitude: parseFloat(document.getElementById("host-lon").value),
+        power_phase: document.getElementById("host-phase").value,
+        max_kw: parseFloat(document.getElementById("host-kw").value),
+        price_per_kwh: parseFloat(document.getElementById("host-price").value),
+        has_rest_area: document.getElementById("host-rest").checked,
+        stay_fee_per_hr: parseFloat(document.getElementById("host-stay-fee").value) || 0
+      };
+
+      await fetch(`${API_BASE}/stations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      closeModal("host-modal");
+      document.getElementById("host-form").reset();
+      loadStations(currentSort);
+    });
+
+    async function openBookingsModal() {
+      const listEl = document.getElementById("bookings-list");
+      listEl.innerHTML = `<p class="text-slate-400">Loading...</p>`;
+      document.getElementById("bookings-modal").classList.remove("hidden");
+
+      const res = await fetch(`${API_BASE}/bookings`);
+      const data = await res.json();
+
+      if (data.bookings.length === 0) {
+        listEl.innerHTML = `<p class="text-slate-400">No bookings yet. Select a charger to book a slot!</p>`;
+        return;
+      }
+
+      listEl.innerHTML = data.bookings.map((b) => `
+        <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex justify-between items-center">
+          <div>
+            <p class="font-semibold text-slate-100">${b.station_title}</p>
+            <p class="text-xs text-slate-400">${b.driver_name} • ${b.vehicle_type} • ${b.kwh_needed} kWh (${b.estimated_hours} hrs)</p>
+          </div>
+          <span class="font-bold text-emerald-400">₹${b.total_cost}</span>
+        </div>
+      `).join("");
+    }
+
+    function setActiveButton(sortBy) {
+      ["nearest", "cheapest", "fastest"].forEach((key) => {
+        const btn = document.getElementById(`btn-${key}`);
+        btn.className = key === sortBy
+          ? "px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-500 text-slate-950"
+          : "px-3 py-1.5 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700";
+      });
+    }
+
+    async function loadStations(sortBy = "nearest") {
+      currentSort = sortBy;
+      setActiveButton(sortBy);
+      const listEl = document.getElementById("station-list");
+      const countEl = document.getElementById("station-count");
+
+      try {
+        const res = await fetch(`${API_BASE}/stations/nearby?lat=${userLat}&lon=${userLon}&radius_km=25&sort_by=${sortBy}`);
+        const data = await res.json();
+
+        countEl.textContent = `${data.count} found`;
+        listEl.innerHTML = "";
+        markerLayer.clearLayers();
+
+        data.stations.forEach((s) => {
+          const isThreePhase = s.power_phase === "three_phase";
+          const phaseBadge = isThreePhase
+            ? `<span class="text-xs px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">3-Phase • ${s.max_kw} kW</span>`
+            : `<span class="text-xs px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">1-Phase • ${s.max_kw} kW</span>`;
+
+          const stayBadge = s.has_rest_area
+            ? `<span class="text-xs px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Rest Stop (+₹${s.stay_fee_per_hr}/hr)</span>`
+            : "";
+
+          const marker = L.marker([s.latitude, s.longitude]).addTo(markerLayer);
+          marker.bindPopup(`
+            <div style="color:#0f172a">
+              <b>${s.title}</b><br/>
+              Host: ${s.host_name}<br/>
+              Power: ${s.max_kw} kW • <b>₹${s.price_per_kwh}/kWh</b>
+            </div>
+          `);
+
+          const card = document.createElement("div");
+          card.className = "p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/60 transition";
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2 cursor-pointer" data-focus>
+              <h3 class="font-semibold text-slate-100">${s.title}</h3>
+              <span class="text-emerald-400 font-bold whitespace-nowrap">₹${s.price_per_kwh}/kWh</span>
+            </div>
+            <p class="text-xs text-slate-400 mt-1">${s.address}</p>
+            <div class="flex flex-wrap gap-2 mt-3">
+              ${phaseBadge}
+              ${stayBadge}
+              <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">${s.distance_km} km</span>
+            </div>
+            <button data-book class="mt-3 w-full py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500 hover:text-slate-950 transition">
+              Book Slot & Calculate Bill
+            </button>
+          `;
+
+          card.querySelector("[data-focus]").onclick = () => {
+            map.flyTo([s.latitude, s.longitude], 14);
+            marker.openPopup();
+          };
+          card.querySelector("[data-book]").onclick = () => openBookingModal(s);
+
+          listEl.appendChild(card);
+        });
+      } catch (err) {
+        countEl.textContent = "API Offline";
+        listEl.innerHTML = `<p class="text-sm text-rose-400">Could not connect to FastAPI. Make sure your server is running on port 8000.</p>`;
+      }
+    }
+
+    loadStations("nearest");
+  </script>
+</body>
+</html>
