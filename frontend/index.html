@@ -29,6 +29,17 @@
 
   <main class="flex-1 grid grid-cols-1 lg:grid-cols-3">
     <section class="lg:col-span-1 border-r border-slate-800 p-4 overflow-y-auto max-h-[calc(100vh-80px)]">
+      <div class="space-y-2 mb-4">
+        <form id="search-form" class="flex gap-2">
+          <input id="location-search" type="text" placeholder="Search city or area (e.g., Hosur)" class="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500" />
+          <button type="submit" class="px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 text-sm font-semibold hover:bg-emerald-400">Go</button>
+        </form>
+        <button onclick="useMyLocation()" id="gps-btn" class="w-full py-2 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-xs font-semibold text-sky-400 transition">
+          📍 Use My Live GPS Location
+        </button>
+        <p id="location-status" class="text-xs text-slate-400">Showing chargers near Chandapura / Hosur Hwy</p>
+      </div>
+
       <div class="flex items-center justify-between mb-3">
         <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Nearby Home Chargers</h2>
         <span id="station-count" class="text-xs bg-slate-800 px-2 py-1 rounded text-emerald-400">Loading...</span>
@@ -41,7 +52,6 @@
     </section>
   </main>
 
-  <!-- Book Slot Modal -->
   <div id="booking-modal" class="hidden fixed inset-0 bg-black/70 z-[1000] flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
       <div class="flex justify-between items-start">
@@ -90,7 +100,6 @@
     </div>
   </div>
 
-  <!-- Become a Host Modal -->
   <div id="host-modal" class="hidden fixed inset-0 bg-black/70 z-[1000] flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
       <div class="flex justify-between items-center">
@@ -125,7 +134,6 @@
     </div>
   </div>
 
-  <!-- My Bookings Modal -->
   <div id="bookings-modal" class="hidden fixed inset-0 bg-black/70 z-[1000] flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[80vh] flex flex-col">
       <div class="flex justify-between items-center">
@@ -138,8 +146,8 @@
 
   <script>
     const API_BASE = "";
-    const userLat = 12.8000;
-    const userLon = 77.7100;
+    let userLat = 12.8000;
+    let userLon = 77.7100;
     let currentSort = "nearest";
     let selectedStation = null;
 
@@ -148,7 +156,7 @@
       attribution: "Tiles &copy; Esri"
     }).addTo(map);
 
-    L.circleMarker([userLat, userLon], {
+    let userMarker = L.circleMarker([userLat, userLon], {
       radius: 8,
       color: "#38bdf8",
       fillColor: "#38bdf8",
@@ -157,11 +165,64 @@
 
     let markerLayer = L.layerGroup().addTo(map);
 
+    function updateUserLocation(lat, lon, label) {
+      userLat = lat;
+      userLon = lon;
+      userMarker.setLatLng([lat, lon]).bindPopup(`<b>${label}</b>`).openPopup();
+      map.flyTo([lat, lon], 12);
+      document.getElementById("location-status").textContent = `Showing chargers near ${label}`;
+      loadStations(currentSort);
+    }
+
+    function useMyLocation() {
+      const btn = document.getElementById("gps-btn");
+      if (!navigator.geolocation) {
+        alert("Geolocation is not supported by your browser.");
+        return;
+      }
+      btn.textContent = "Locating...";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          btn.textContent = "📍 Use My Live GPS Location";
+          updateUserLocation(pos.coords.latitude, pos.coords.longitude, "Your Live GPS Location");
+        },
+        () => {
+          btn.textContent = "📍 Use My Live GPS Location";
+          alert("Location access denied. You can still search any city or area above.");
+        }
+      );
+    }
+
+    document.getElementById("search-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const query = document.getElementById("location-search").value.trim();
+      if (!query) return;
+
+      const statusEl = document.getElementById("location-status");
+      statusEl.textContent = `Searching "${query}"...`;
+
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+        const results = await res.json();
+        if (results.length === 0) {
+          statusEl.textContent = `Location "${query}" not found. Try another area.`;
+          return;
+        }
+        const place = results[0];
+        const shortName = place.display_name.split(",")[0];
+        updateUserLocation(parseFloat(place.lat), parseFloat(place.lon), shortName);
+      } catch {
+        statusEl.textContent = "Search failed. Please try again.";
+      }
+    });
+
     function closeModal(id) {
       document.getElementById(id).classList.add("hidden");
     }
 
     function openHostModal() {
+      document.getElementById("host-lat").value = userLat.toFixed(4);
+      document.getElementById("host-lon").value = userLon.toFixed(4);
       document.getElementById("host-modal").classList.remove("hidden");
     }
 
@@ -285,12 +346,17 @@
       const countEl = document.getElementById("station-count");
 
       try {
-        const res = await fetch(`${API_BASE}/stations/nearby?lat=${userLat}&lon=${userLon}&radius_km=25&sort_by=${sortBy}`);
+        const res = await fetch(`${API_BASE}/stations/nearby?lat=${userLat}&lon=${userLon}&radius_km=50&sort_by=${sortBy}`);
         const data = await res.json();
 
         countEl.textContent = `${data.count} found`;
         listEl.innerHTML = "";
         markerLayer.clearLayers();
+
+        if (data.stations.length === 0) {
+          listEl.innerHTML = `<p class="text-sm text-slate-400">No chargers within 50 km of this location yet. Click <b>+ Become a Host</b> to add one here!</p>`;
+          return;
+        }
 
         data.stations.forEach((s) => {
           const isThreePhase = s.power_phase === "three_phase";
@@ -337,9 +403,9 @@
 
           listEl.appendChild(card);
         });
-      } catch (err) {
+      } catch {
         countEl.textContent = "API Offline";
-        listEl.innerHTML = `<p class="text-sm text-rose-400">Could not connect to FastAPI. Make sure your server is running on port 8000.</p>`;
+        listEl.innerHTML = `<p class="text-sm text-rose-400">Could not connect to FastAPI. Make sure your server is running.</p>`;
       }
     }
 
